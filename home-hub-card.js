@@ -1,6 +1,6 @@
 /* Home Hub card — sleep screen with live scenes + main dashboard */
 (() => {
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const DEFAULTS = {
   scene_select: 'input_select.hub_scene',
   halloween_style: 'input_select.hub_halloween_style',
@@ -249,6 +249,12 @@ class HomeHubCard extends HTMLElement {
       this._presOn = on;
     }
     this._render();
+  }
+  // Spa start/rest temperature: a number, or an entity id (e.g. input_number.spa_rest_temperature) read live.
+  _spaT(v, def) {
+    if (typeof v === 'string' && v.indexOf('.') > 0 && isNaN(+v)) { const n = this._num(v); return n == null ? (def == null ? null : def) : n; }
+    if (v != null && v !== '' && !isNaN(+v)) return +v;
+    return def == null ? null : def;
   }
   _st(id) { return this._hass && id ? this._hass.states[id] : undefined; }
   _num(id) { const s = this._st(id); const n = s ? parseFloat(s.state) : NaN; return isNaN(n) ? null : n; }
@@ -936,7 +942,7 @@ class HomeHubCard extends HTMLElement {
     return `<div class="scrim" data-act="closesheet"><div class="sheet" role="dialog" aria-label="${cl.name} controls" data-stop="1">
       <div class="sh"><div class="tt">${cl.name}</div><button class="x" data-act="closesheet" aria-label="Close">${ICON.close}</button></div>
       <div class="prow"><span>${cl.spa ? (on ? 'Heating' : 'Resting') + (s.attributes.current_temperature != null ? ' · water ' + s.attributes.current_temperature + '°' : '') : (on ? 'Running' : 'Off') + (s.attributes.current_temperature != null ? ' · room ' + s.attributes.current_temperature + '°' : '')}</span>
-        <button class="pbtn" data-act="ctoggle" data-i="${i}" style="background:${on ? '#2C2C34' : accent};color:${on ? '#F5F5F7' : '#08121F'}">${cl.spa ? (on ? 'Rest' + (cl.rest_temp ? ' · ' + cl.rest_temp + '°' : '') : 'Start' + (cl.start_temp ? ' · ' + cl.start_temp + '°' : '')) : on ? 'Turn off' : 'Turn on'}</button></div>
+        <button class="pbtn" data-act="ctoggle" data-i="${i}" style="background:${on ? '#2C2C34' : accent};color:${on ? '#F5F5F7' : '#08121F'}">${cl.spa ? (on ? 'Rest' + (this._spaT(cl.rest_temp) != null ? ' · ' + this._spaT(cl.rest_temp) + '°' : '') : 'Start' + (this._spaT(cl.start_temp) != null ? ' · ' + this._spaT(cl.start_temp) + '°' : '')) : on ? 'Turn off' : 'Turn on'}</button></div>
       <div class="stepper"><button data-act="tdown" data-i="${i}" aria-label="Lower temperature">−</button><div class="v"><span>${cl.spa ? 'Target water' : 'Set to'}</span><b>${tgt != null ? tgt : '—'}°</b></div><button data-act="tup" data-i="${i}" aria-label="Raise temperature">+</button></div>
       ${extra}</div></div>`;
   }
@@ -985,8 +991,8 @@ class HomeHubCard extends HTMLElement {
           <div class="chips cen">${presets}</div>
         </div>
         <div class="sidecol">
-          <button class="mbtn ${on ? 'act' : ''}" data-act="sstart" data-i="${i}">${ICON.spa}<b>Start</b><span>Heat to ${cl.start_temp || 34}°</span></button>
-          <button class="mbtn ${!on ? 'act' : ''}" data-act="srest" data-i="${i}">${ICON.moon || ''}<b>Rest</b><span>Hold ${cl.rest_temp || 32}°</span></button>
+          <button class="mbtn ${on ? 'act' : ''}" data-act="sstart" data-i="${i}">${ICON.spa}<b>Start</b><span>Heat to ${this._spaT(cl.start_temp, 34)}°</span></button>
+          <button class="mbtn ${!on ? 'act' : ''}" data-act="srest" data-i="${i}">${ICON.moon || ''}<b>Rest</b><span>Hold ${this._spaT(cl.rest_temp, 32)}°</span></button>
           <div class="label">Jets & lights</div><div class="chips">${jets}</div>
           ${fl.length ? `<div class="label">Filter cycles</div><div class="fl">${fl.join(' · ')}</div>` : ''}
         </div>

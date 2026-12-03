@@ -52,3 +52,17 @@ lights:
     timer: timer.terrace_off_timer
     pause: input_boolean.terrace_lights_auto_paused
 ```
+
+## Hot tub start and rest temperatures
+
+`start_temp` and `rest_temp` on a spa climate entry are shown on its Start and Rest buttons. Each can be a number or an entity whose state is the temperature, so the label follows a helper your scripts use:
+
+```yaml
+climate:
+  - entity: climate.spa
+    spa: true
+    start_script: script.spa_start
+    rest_script: script.spa_rest
+    start_temp: 34
+    rest_temp: input_number.spa_rest_temperature
+```
