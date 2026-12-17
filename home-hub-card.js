@@ -1,6 +1,6 @@
 /* Home Hub card — sleep screen with live scenes + main dashboard */
 (() => {
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const DEFAULTS = {
   scene_select: 'input_select.hub_scene',
   halloween_style: 'input_select.hub_halloween_style',
@@ -57,6 +57,8 @@ const ICON = {
   next: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M16 5h2v14h-2zM14.5 12L5 19V5z"/></svg>',
   note: '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   speaker: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  todo: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   spa: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 16c2 0 2-1.5 4-1.5S9 16 11 16s2-1.5 4-1.5S17 16 19 16s2-1.5 2-1.5M3 20c2 0 2-1.5 4-1.5S9 20 11 20s2-1.5 4-1.5S17 20 19 20M8 11c0-2 2-2 2-4M12 11c0-2 2-2 2-4M16 11c0-2 2-2 2-4"/></svg>'
 };
 const WX_ICON = (c) => {
@@ -197,6 +199,7 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .garage{display:flex;gap:14px;align-items:stretch}
 .gtile{width:150px;flex:none}
 .gbtn{border:none;border-radius:999px;background:#2C2C34;color:#F5F5F7;font-size:14px;font-weight:600;padding:8px 14px;min-height:44px}
+.gbtn.arm{background:#FFB340;color:#1A1200}
 .prompt{flex:1;min-width:0;display:flex;align-items:center;gap:12px;background:#13213A;border-radius:24px;padding:16px 16px 16px 22px}
 .prompt span{flex:1;font-size:17px;line-height:1.4;color:#C9D8EE}
 .prompt .no{border:none;border-radius:14px;background:transparent;color:#C9D8EE;font-size:16px;font-weight:600;padding:10px 16px;min-height:48px}
@@ -291,6 +294,33 @@ class HomeHubCard extends HTMLElement {
     return `<div class="scrim" data-act="closesheet"><div class="sheet" role="dialog" aria-label="Alerts" data-stop="1">
       <div class="sh"><div class="tt">${list.length} alert${list.length === 1 ? '' : 's'}</div><button class="x" data-act="closesheet" aria-label="Close">${ICON.close}</button></div>
       <div class="alist">${rows}</div></div></div>`;
+  }
+  // Tasks: config.tasks = [{ name, done, done_state, script, todo, item, time, by, button }].
+  // A tile shows whether the task is done (its 'done' entity is at done_state, default 'on'), and when and by whom.
+  // Its button shows only while the task is not done. The first tap arms it, a second tap within 4 s runs
+  // 'script', or else ticks 'item' off the to-do list 'todo'.
+  _taskWhen(id) {
+    const s = this._st(id); if (!s || s.attributes.timestamp == null) return '';
+    const d = new Date(s.attributes.timestamp * 1000), now = new Date();
+    const today = d.toDateString() === now.toDateString();
+    if (s.attributes.has_time === false) return today ? 'today' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return today ? hm : d.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' + hm;
+  }
+  _tasks() {
+    return (this.config.tasks || []).map((t, i) => {
+      if (!t || !t.done) return '';
+      const s = this._st(t.done); if (!s) return '';
+      const done = s.state === String(t.done_state != null ? t.done_state : 'on');
+      const b = t.by ? this._st(t.by) : null;
+      const who = b && !['', 'unknown', 'unavailable'].includes(b.state) ? b.state : '';
+      const last = [t.time ? this._taskWhen(t.time) : '', who].filter(Boolean).join(' · ');
+      const armed = this._taskArm === i;
+      const st = done ? 'Done' + (last ? ' · ' + this._esc(last) : '') : 'Not done yet' + (last ? `<div class="st" style="font-size:13px">Last ${this._esc(last)}</div>` : '');
+      const btn = done ? '' : `<button class="gbtn ${armed ? 'arm' : ''}" data-act="task" data-i="${i}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(t.name)}">${armed ? 'Tap to confirm' : this._esc(t.button || 'Done')}</button>`;
+      return `<div class="tile ${done ? '' : 'on-task'}"><div class="tophead"><span class="ic" style="color:${done ? '#34C759' : '#FFB340'}">${done ? ICON.check : ICON.todo}</span>${btn}</div>
+        <div><div class="nm">${this._esc(t.name || s.attributes.friendly_name || t.done)}</div><div class="st" style="color:${done ? '#34C759' : '#FFB340'}">${st}</div></div></div>`;
+    }).join('');
   }
   _call(d, s, data) { return this._hass.callService(d, s, data || {}); }
   // The Balboa ESPHome bridge holds ONE pending command and range / heat-mode are toggles,
@@ -578,6 +608,7 @@ class HomeHubCard extends HTMLElement {
     const ogs = og ? og.state : 'unknown';
     const prompt = this._prompt && og && ogs === 'closed';
     let sheet = '';
+    const tasks = this._tasks();
     const alerts = this._alerts();
     if (this._sheet === 'A' && !alerts.length) this._sheet = null;
     if (this._sheet === 'A') sheet = this._alertSheet(alerts);
@@ -625,6 +656,7 @@ class HomeHubCard extends HTMLElement {
         <div><div class="nm">Garage</div><div class="st" style="color:${gOpen ? '#FFB340' : '#A1A1A8'}">${cap(gs)}</div><div class="st" style="font-size:13px">Outdoor ${ogs}</div></div></div>
       ${prompt ? `<div class="prompt"><span>The outdoor garage is closed. Open it too?</span><button class="no" data-act="nope">Not now</button><button class="yes" data-act="outdoor">Open it too</button></div>` : ''}
     </div>` : ''}
+    ${tasks ? `<div class="sec">Tasks</div><div class="tiles t4">${tasks}</div>` : ''}
   </div>
 </div>${sheet}`;
   }
@@ -1128,6 +1160,15 @@ class HomeHubCard extends HTMLElement {
       }
       case 'outdoor': this._call('cover', 'open_cover', { entity_id: c.outdoor_garage }); this._prompt = false; break;
       case 'nope': this._prompt = false; break;
+      case 'task': {
+        const t = (c.tasks || [])[i]; if (!t) break;
+        clearTimeout(this._taskT);
+        if (this._taskArm !== i) { this._taskArm = i; this._taskT = setTimeout(() => { this._taskArm = null; this._render(); }, 4000); break; }
+        this._taskArm = null;
+        if (t.script) this._call('script', 'turn_on', { entity_id: t.script });
+        else if (t.todo && t.item) this._call('todo', 'update_item', { entity_id: t.todo, item: t.item, status: 'completed' });
+        break;
+      }
     }
     this._ptr = false;
     this._render();

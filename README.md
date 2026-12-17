@@ -17,6 +17,26 @@ lights:
 garage: cover.garage
 ```
 
+## Tasks
+
+A "Tasks" row of tiles for repeat jobs, such as feeding a pet or watering plants. Each tile shows whether the job is done for now, when it was last done and by whom. Its button only shows while the job is not done: tap it once to arm it, then tap again within 4 seconds to confirm. That runs the task's script, or ticks the item off a to-do list.
+
+```yaml
+tasks:
+  - name: Feed the dog
+    done: binary_sensor.dog_fed            # done while "on" (default)
+    script: script.dog_fed                 # run on confirm
+    time: input_datetime.dog_last_fed      # optional: shows "07:40"
+    by: input_text.dog_fed_by              # optional: shows who
+    button: Fed                            # optional button text (default "Done")
+  - name: Plants
+    done: input_boolean.plants_need_water
+    done_state: "off"                      # done while this entity is "off"
+    todo: todo.chores                      # or tick a to-do item instead of a script
+    item: Water the plants
+    time: input_datetime.plants_watered    # date-only helpers show the day
+```
+
 ## Alerts
 
 One red tile appears at the top of the dashboard while any alert is active and disappears when all are resolved. Tap it to see the list.
