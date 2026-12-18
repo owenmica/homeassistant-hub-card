@@ -1,6 +1,6 @@
 /* Home Hub card — sleep screen with live scenes + main dashboard */
 (() => {
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const DEFAULTS = {
   scene_select: 'input_select.hub_scene',
   halloween_style: 'input_select.hub_halloween_style',
@@ -112,8 +112,10 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .energy{display:flex;gap:20px;align-items:center}
 .rows{display:flex;flex-direction:column;gap:10px;flex:1}
 .row{display:flex;justify-content:space-between;font-size:16px}.row span:first-child{color:#A1A1A8}.row span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
-.charge{background:#2B2210;display:flex;flex-direction:column;gap:12px}
-.charge .h{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600;color:#FFB340}
+.charge{background:#2B2210;display:flex;flex-direction:row;align-items:center;gap:12px;padding:12px 12px 12px 18px}
+.charge .h{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:600;color:#FFB340;flex:none}
+.charge .h small{display:block;font-size:12px;font-weight:500;color:#E5DCC8}
+.charge .hold{flex:1;min-width:0;min-height:48px;padding:10px 12px;font-size:15px}
 .charge p{margin:0;font-size:15px;line-height:1.45;color:#E5DCC8}
 .hold{position:relative;overflow:hidden;border:none;border-radius:16px;background:#FFB340;color:#1A1305;font-size:17px;font-weight:600;padding:14px;min-height:54px}
 .hold .fill{position:absolute;inset:0;background:rgba(0,0,0,.18);transform-origin:0 50%;transform:scaleX(0)}
@@ -148,6 +150,11 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .tile.on-media .pw{background:rgba(0,0,0,.2);color:inherit}
 .tile .lvl{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 .tile.mus{grid-column:span 2;flex-direction:row;align-items:center;gap:14px;padding:14px}
+.lmedia{grid-template-columns:minmax(0,1fr)}
+.lmedia .tile.mus{grid-column:auto;gap:10px;padding:12px}
+.lmedia .mus .art{width:56px;height:56px;border-radius:12px}
+.lmedia .mus .mini{gap:4px}.lmedia .mus .mini button{width:38px;height:38px}
+.portrait .lmedia{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mus .art{width:84px;height:84px;border-radius:16px;flex:none;background:#2C2C34 center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:#8E8E93;position:relative}
 .mus .body{flex:1;min-width:0;align-self:stretch;display:flex;flex-direction:column;justify-content:center}
 .mus .nm,.mus .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -197,6 +204,10 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .tmp{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
 .body{border:none;background:transparent;padding:0;text-align:left;color:inherit;min-height:44px;width:100%}
 .garage{display:flex;gap:14px;align-items:stretch}
+.brow{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+.bgar,.btask{display:flex;flex-direction:column;gap:16px;min-width:0}
+.bgar{flex:none}.btask{flex:1}
+.brow.wide .bgar{flex:1 1 100%}
 .gtile{width:150px;flex:none}
 .gbtn{border:none;border-radius:999px;background:#2C2C34;color:#F5F5F7;font-size:14px;font-weight:600;padding:8px 14px;min-height:44px}
 .gbtn.arm{background:#FFB340;color:#1A1200}
@@ -641,22 +652,23 @@ class HomeHubCard extends HTMLElement {
         <div class="row"><span>Battery</span><span>${flow}</span></div></div>
       <span class="ago">›</span>
     </button>
-    ${low || forcOn ? `<div class="card charge"><div class="h">${ICON.bolt} Battery at ${Math.round(pct)}%</div>
-      <p>${forcOn ? 'Charging from the grid. It stops by itself at 80%.' : 'Top up from the grid so there is enough for tonight. It stops by itself at 80%.'}</p>
-      <button class="hold ${forcOn ? 'stop' : ''}" data-hold="${forcOn ? 'stop' : 'charge'}"><span class="fill"></span><span>${forcOn ? 'Hold to stop charging' : 'Hold to charge to 80%'}</span></button></div>` : ''}
+    ${low || forcOn ? `<div class="card charge"><div class="h">${ICON.bolt}<span>${Math.round(pct)}%<small>${forcOn ? 'Grid charging' : 'Low battery'}</small></span></div>
+      <button class="hold ${forcOn ? 'stop' : ''}" data-hold="${forcOn ? 'stop' : 'charge'}" aria-label="${forcOn ? 'Hold to stop charging from the grid' : 'Hold to charge from the grid to 80%'}"><span class="fill"></span><span>${forcOn ? 'Hold to stop' : 'Hold: charge to 80%'}</span></button></div>` : ''}
     <div class="card"><div class="label">Next days</div><div class="fc">${fc || '<div class="n">Forecast loading…</div>'}</div></div>
+    ${media || music ? `<div class="sec">Media</div><div class="tiles lmedia">${music}${media}</div>` : ''}
   </div>
   <div class="col">
     <div class="sec">Climate</div><div class="tiles ${dehum ? 't5' : 't4'}">${climate}${dehum}</div>
     <div class="sec">Lights</div><div class="tiles t5">${lights}</div>
-    ${media || music ? `<div class="sec">Media</div><div class="tiles t4">${music}${media}</div>` : ''}
-    ${c.garage ? `<div class="sec">Garage</div>
+    ${c.garage || tasks ? `<div class="brow ${prompt ? 'wide' : ''}">
+    ${c.garage ? `<div class="bgar"><div class="sec">Garage</div>
     <div class="garage">
       <div class="tile gtile"><div class="tophead"><span class="ic" style="color:${gOpen ? '#FFB340' : '#34C759'}">${ICON.garage}</span><button class="gbtn" data-act="garage">${gOpen ? 'Close' : 'Open'}</button></div>
         <div><div class="nm">Garage</div><div class="st" style="color:${gOpen ? '#FFB340' : '#A1A1A8'}">${cap(gs)}</div><div class="st" style="font-size:13px">Outdoor ${ogs}</div></div></div>
       ${prompt ? `<div class="prompt"><span>The outdoor garage is closed. Open it too?</span><button class="no" data-act="nope">Not now</button><button class="yes" data-act="outdoor">Open it too</button></div>` : ''}
+    </div></div>` : ''}
+    ${tasks ? `<div class="btask"><div class="sec">Tasks</div><div class="tiles t4">${tasks}</div></div>` : ''}
     </div>` : ''}
-    ${tasks ? `<div class="sec">Tasks</div><div class="tiles t4">${tasks}</div>` : ''}
   </div>
 </div>${sheet}`;
   }
