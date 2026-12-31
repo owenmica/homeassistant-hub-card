@@ -1,6 +1,6 @@
 /* Home Hub card — sleep screen with live scenes + main dashboard */
 (() => {
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const DEFAULTS = {
   scene_select: 'input_select.hub_scene',
   halloween_style: 'input_select.hub_halloween_style',
@@ -111,7 +111,8 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .alist .ar .tx{flex:1;min-width:0}
 .alist .ar.ok{background:#14261A}.alist .ar.ok .dot{background:#34C759}.alist .ar.ok .as{color:#A9C9B2}
 .alist .ar.wait{background:#24242B}.alist .ar.wait .dot{background:#8E8E96}.alist .ar.wait .as{color:#A1A1A8}
-.snzrow{display:flex;gap:6px;width:100%}.snzrow .gbtn{flex:1;min-width:0;padding-left:6px;padding-right:6px;white-space:nowrap}
+.alist .ar.due{background:#2B2210}.alist .ar.due .dot{background:#FFB340}.alist .ar.due .as{color:#E5DCC8}
+.alist .acts{flex:none;display:flex;gap:6px}.alist .acts .gbtn{white-space:nowrap}
 .alist .ar .snz{flex:none;display:flex;align-items:center;gap:6px;font-size:13px;color:#E5B5B2}
 .label{font-size:13px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:#A1A1A8}
 .energy{display:flex;gap:20px;align-items:center}
@@ -338,8 +339,18 @@ class HomeHubCard extends HTMLElement {
       const b = t.by ? this._st(t.by) : null;
       const who = b && !['', 'unknown', 'unavailable'].includes(b.state) ? b.state : '';
       const last = [t.time ? this._taskWhen(t.time) : '', who].filter(Boolean).join(' · ');
-      if (done && t.group) { this._group(t.group).push({ name: t.name || s.attributes.friendly_name || t.done, text: 'Done' + (last ? ' · ' + last : ''), done: true }); return ''; }
       const armed = this._taskArm === i;
+      if (t.group) {
+        const it = t.item ? (this._todoItems || []).find((x) => x.summary === t.item) : null;
+        const due = it && it.due ? String(it.due).slice(0, 10) : '';
+        const hush = !done && it ? this._silentUntil(it) : '';
+        const name = t.name || s.attributes.friendly_name || t.done;
+        const was = last ? 'Last done ' + last : 'Last done: not recorded yet';
+        if (done) this._group(t.group).push({ rank: 2, name, text: 'Done' + (last ? ' · ' + last : '') + (due > this._day(0) ? ' · next ' + this._dayText(due) : '') });
+        else if (hush) this._group(t.group).push({ rank: 1, name, text: 'Silenced until ' + this._dayText(hush) + ' · ' + was, back: it.uid });
+        else this._group(t.group).push({ rank: 0, name, text: (due ? 'Due ' + this._dayText(due) + ' · ' : '') + was, act: 'task', i, armed, word: t.button || 'Done', uid: it ? it.uid : null });
+        return '';
+      }
       const st = done ? 'Done' + (last ? ' · ' + this._esc(last) : '') : 'Not done yet' + (last ? `<div class="st" style="font-size:13px">Last ${this._esc(last)}</div>` : '');
       const btn = done ? '' : `<button class="gbtn ${armed ? 'arm' : ''}" data-act="task" data-i="${i}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(t.name)}">${armed ? 'Tap to confirm' : this._esc(t.button || 'Done')}</button>`;
       return `<div class="tile ${done ? '' : 'on-task'}"><div class="tophead"><span class="ic" style="color:${done ? '#34C759' : '#FFB340'}">${done ? ICON.check : ICON.todo}</span>${btn}</div>
@@ -366,56 +377,74 @@ class HomeHubCard extends HTMLElement {
     return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   }
   _group(name) { return this._groups[name] || (this._groups[name] = []); }
+  // Silencing and 'last done' are kept in the item's description, so a repeat schedule's due date never moves.
+  _silentUntil(it) {
+    const m = String(it.description || '').match(/\[silent until (\d{4}-\d\d-\d\d)\]/);
+    return m && m[1] > this._day(0) ? m[1] : '';
+  }
+  _silence(uid, days) {
+    const it = (this._todoItems || []).find((x) => x.uid === uid); if (!it) return;
+    let text = String(it.description || '').replace(/\s*\[silent until [\d-]+\]/g, '');
+    if (days) text = (text + ' [silent until ' + this._day(days) + ']').trim();
+    const data = { entity_id: this.config.todo_tasks.entity, item: uid, description: text };
+    // A later due date left on a silenceable item (from 1.14) is pulled back too.
+    if (!days && it.due && String(it.due).slice(0, 10) > this._day(0)) data.due_date = this._day(0);
+    this._call('todo', 'update_item', data);
+  }
   _todoTasks() {
     const cf = this.config.todo_tasks; if (!cf) return '';
     const prefix = cf.prefix || '', today = this._day(0);
-    const days = this.config.snooze_days || [2, 3];
     const done = [];
     const tiles = (this._todoItems || []).map((it) => {
       const sum = String(it.summary);
       if (!sum.startsWith(prefix) || (cf.exclude || []).some((x) => sum.startsWith(x))) return '';
-      const m = sum.match(/^(.*?)\s*\(([^()]*)\)$/);
-      const name = m ? m[1] : sum;
-      const snoozable = !!cf.snooze_prefix && sum.startsWith(cf.snooze_prefix);
-      const word = (snoozable && cf.snooze_button) || cf.button || 'Done';
+      const word = (cf.snooze_prefix && sum.startsWith(cf.snooze_prefix) && cf.snooze_button) || cf.button || 'Done';
       const due = it.due ? String(it.due).slice(0, 10) : '';
-      if (it.status === 'completed') {
-        if (cf.group) done.push({ at: it.completed || '', row: { name: sum, text: word + (it.completed ? ' · ' + this._dayText(it.completed) : '') + (due > today ? ' · next ' + this._dayText(due) : ''), done: true } });
-        return '';
-      }
-      if (due > today) {
-        if (cf.group) this._group(cf.group).push({ name: sum, text: (snoozable ? 'Silenced until ' : 'Due ') + this._dayText(due), uid: snoozable ? it.uid : null });
-        return '';
-      }
+      const last = (String(it.description || '').match(/\[done (\d{4}-\d\d-\d\d)\]/) || [])[1];
       const armed = this._taskArm === it.uid;
-      const snz = !snoozable ? '' : this._snzOpen === it.uid
-        ? `<div class="snzrow">${days.map((d) => `<button class="gbtn" data-act="snoozetodo" data-e="${this._esc(it.uid)}" data-v="${+d}" aria-label="Silence ${this._esc(name)} for ${+d} days">${+d} days</button>`).join('')}</div>`
-        : `<div class="snzrow"><button class="gbtn" data-act="snoozeopen" data-v="${this._esc(it.uid)}" aria-label="Silence ${this._esc(name)}">Silence</button></div>`;
+      if (cf.group) {
+        const hush = this._silentUntil(it);
+        const was = last ? 'Last done ' + this._dayText(last) : /every/i.test(it.description || '') ? 'Last done: not recorded yet' : '';
+        if (it.status === 'completed') done.push({ at: it.completed || '', row: { rank: 2, name: sum, text: word + (it.completed ? ' · ' + this._dayText(it.completed) : '') + (due > today ? ' · next ' + this._dayText(due) : '') } });
+        else if (hush || due > today) this._group(cf.group).push({ rank: 1, name: sum, text: [(hush ? 'Silenced until ' + this._dayText(hush) : 'Due ' + this._dayText(due)), was].filter(Boolean).join(' · '), back: hush ? it.uid : null });
+        else this._group(cf.group).push({ rank: 0, name: sum, text: [due ? 'Due ' + this._dayText(due) : 'To do', was].filter(Boolean).join(' · '), act: 'todotask', uid: it.uid, armed, word });
+        return '';
+      }
+      if (it.status !== 'needs_action' || due > today) return '';
+      const m = sum.match(/^(.*?)\s*\(([^()]*)\)$/);
       return `<div class="tile on-task"><div class="tophead"><span class="ic" style="color:#FFB340">${ICON.todo}</span><button class="gbtn ${armed ? 'arm' : ''}" data-act="todotask" data-v="${this._esc(it.uid)}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(sum)}">${armed ? 'Tap to confirm' : this._esc(word)}</button></div>
-        <div><div class="nm">${this._esc(name)}</div><div class="st" style="color:#FFB340">${this._esc(m ? m[2] : 'To do')}</div></div>${snz}</div>`;
+        <div><div class="nm">${this._esc(m ? m[1] : sum)}</div><div class="st" style="color:#FFB340">${this._esc(m ? m[2] : 'To do')}</div></div></div>`;
     }).join('');
     if (cf.group) done.sort((a, b) => b.at.localeCompare(a.at)).forEach((d) => this._group(cf.group).push(d.row));
     return tiles;
   }
-  // Every tile in the Tasks row: what still needs doing, then one tile per group holding the rest.
+  // Every tile in the Tasks row: ungrouped tasks, then one tile per group, amber while anything in it is waiting.
   _taskRow() {
     this._groups = {};
     let html = this._tasks() + this._todoTasks();
     const home = (this.config.todo_tasks && this.config.todo_tasks.group) || null;
-    if (home) (this._quiet || []).forEach((a) => this._group(home).unshift({ name: a.name, text: 'Silenced until ' + this._dayText(new Date(a.until).toISOString()), e: a.snooze }));
+    if (home) (this._quiet || []).forEach((a) => this._group(home).push({ rank: 1, name: a.name, text: 'Silenced until ' + this._dayText(new Date(a.until).toISOString()), e: a.snooze }));
     Object.keys(this._groups).forEach((g) => {
-      const l = this._groups[g], off = l.filter((r) => !r.done).length, fin = l.length - off;
-      const sub = [fin ? fin + ' done' : '', off ? off + ' waiting' : ''].filter(Boolean).join(' · ');
-      html += `<button class="tile" data-act="groupsheet" data-v="${this._esc(g)}" aria-label="${this._esc(g)}: ${sub}, show details"><span class="ic" style="color:#34C759">${ICON.check}</span><div><div class="nm">${this._esc(g)}</div><div class="st">${sub} ›</div></div></button>`;
+      const n = this._groups[g].filter((r) => r.rank === 0).length;
+      const colour = n ? '#FFB340' : '#34C759', sub = n ? n + ' to do' : 'All done';
+      html += `<button class="tile ${n ? 'on-task' : ''}" data-act="groupsheet" data-v="${this._esc(g)}" aria-label="${this._esc(g)}: ${sub}, show details"><span class="ic" style="color:${colour}">${n ? ICON.todo : ICON.check}</span><div><div class="nm">${this._esc(g)}</div><div class="st" style="color:${colour}">${sub} ›</div></div></button>`;
     });
     return html;
   }
   _groupSheet(g) {
-    const list = this._groups[g] || [];
+    const days = this.config.snooze_days || [2, 3];
+    const list = (this._groups[g] || []).slice().sort((a, b) => a.rank - b.rank);
     const rows = list.map((r) => {
-      const back = r.uid ? `<button class="gbtn" data-act="unsnoozetodo" data-v="${this._esc(r.uid)}">Show again</button>`
-        : r.e ? `<button class="gbtn" data-act="snooze" data-e="${this._esc(r.e)}" data-v="0">Show again</button>` : '';
-      return `<div class="ar ${r.done ? 'ok' : 'wait'}"><span class="dot"></span><div class="tx"><div class="an">${this._esc(r.name)}</div><div class="as">${this._esc(r.text)}</div></div>${back}</div>`;
+      let btns = '';
+      if (r.rank === 0) {
+        const done = `<button class="gbtn ${r.armed ? 'arm' : ''}" data-act="${r.act}" ${r.act === 'task' ? `data-i="${r.i}"` : `data-v="${this._esc(r.uid)}"`} aria-label="${r.armed ? 'Confirm' : 'Mark done'}: ${this._esc(r.name)}">${r.armed ? 'Tap to confirm' : this._esc(r.word)}</button>`;
+        const hush = !r.uid ? '' : this._snzOpen === r.uid
+          ? days.map((d) => `<button class="gbtn" data-act="snoozetodo" data-e="${this._esc(r.uid)}" data-v="${+d}" aria-label="Silence ${this._esc(r.name)} for ${+d} days">${+d} days</button>`).join('')
+          : `<button class="gbtn" data-act="snoozeopen" data-v="${this._esc(r.uid)}" aria-label="Silence ${this._esc(r.name)}">Silence</button>`;
+        btns = done + hush;
+      } else if (r.back) btns = `<button class="gbtn" data-act="unsnoozetodo" data-v="${this._esc(r.back)}">Show again</button>`;
+      else if (r.e) btns = `<button class="gbtn" data-act="snooze" data-e="${this._esc(r.e)}" data-v="0">Show again</button>`;
+      return `<div class="ar ${['due', 'wait', 'ok'][r.rank]}"><span class="dot"></span><div class="tx"><div class="an">${this._esc(r.name)}</div><div class="as">${this._esc(r.text)}</div></div><div class="acts">${btns}</div></div>`;
     }).join('');
     return `<div class="scrim" data-act="closesheet"><div class="sheet" role="dialog" aria-label="${this._esc(g)}" data-stop="1">
       <div class="sh"><div class="tt">${this._esc(g)}</div><button class="x" data-act="closesheet" aria-label="Close">${ICON.close}</button></div>
@@ -1264,11 +1293,8 @@ class HomeHubCard extends HTMLElement {
       case 'nope': this._prompt = false; break;
       case 'groupsheet': this._sheet = 'G:' + el.dataset.v; break;
       case 'snoozeopen': this._snzOpen = el.dataset.v; break;
-      case 'snoozetodo':
-        this._snzOpen = null;
-        this._call('todo', 'update_item', { entity_id: c.todo_tasks.entity, item: el.dataset.e, due_date: this._day(+el.dataset.v) });
-        break;
-      case 'unsnoozetodo': this._call('todo', 'update_item', { entity_id: c.todo_tasks.entity, item: el.dataset.v, due_date: this._day(0) }); break;
+      case 'snoozetodo': this._snzOpen = null; this._silence(el.dataset.e, +el.dataset.v); break;
+      case 'unsnoozetodo': this._silence(el.dataset.v, 0); break;
       case 'snooze':
         this._call('input_datetime', 'set_datetime', { entity_id: el.dataset.e, timestamp: Math.round(Date.now() / 1000) + +el.dataset.v * 86400 });
         break;

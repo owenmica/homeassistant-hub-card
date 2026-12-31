@@ -39,7 +39,7 @@ tasks:
 
 ### To-do tiles
 
-Since 1.14 a task or `todo_tasks` can take a `group: Name`. Finished items leave the Tasks row and are listed behind a tile with that name, as are silenced items. `todo_tasks` also takes `exclude: ['Water ']`, and `snooze_prefix: 'Buy '` (with `snooze_button: Bought`) to give those items a Silence button.
+Since 1.15 a task or `todo_tasks` can take a `group: Name`. Its items then sit behind one tile with that name, amber while anything is waiting and green when all is done. The list shows waiting items first (mark done or silence), then silenced or later ones, then finished ones with the next date. Give a grouped task the matching to-do `item` to show its next date and allow silencing. `todo_tasks` also takes `exclude: ['Water ']`, and `snooze_prefix: 'Buy '` with `snooze_button: Bought` to change those items' button. Silencing adds `[silent until DATE]` to the item's description; a `[done DATE]` note there is shown as "Last done".
 
 Show a tile for each open item on a to-do list, next to the other tasks. Its button ticks the item off (two taps).
 
