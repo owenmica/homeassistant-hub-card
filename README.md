@@ -39,6 +39,8 @@ tasks:
 
 ### To-do tiles
 
+Since 1.14 a task or `todo_tasks` can take a `group: Name`. Finished items leave the Tasks row and are listed behind a tile with that name, as are silenced items. `todo_tasks` also takes `exclude: ['Water ']`, and `snooze_prefix: 'Buy '` (with `snooze_button: Bought`) to give those items a Silence button.
+
 Show a tile for each open item on a to-do list, next to the other tasks. Its button ticks the item off (two taps).
 
 ```yaml

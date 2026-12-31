@@ -1,6 +1,6 @@
 /* Home Hub card — sleep screen with live scenes + main dashboard */
 (() => {
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const DEFAULTS = {
   scene_select: 'input_select.hub_scene',
   halloween_style: 'input_select.hub_halloween_style',
@@ -109,6 +109,9 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .alist .ar .dot{flex:none;width:10px;height:10px;border-radius:50%;background:#FF453A}
 .alist .ar .an{font-size:17px;font-weight:600}.alist .ar .as{font-size:14px;color:#E5B5B2}
 .alist .ar .tx{flex:1;min-width:0}
+.alist .ar.ok{background:#14261A}.alist .ar.ok .dot{background:#34C759}.alist .ar.ok .as{color:#A9C9B2}
+.alist .ar.wait{background:#24242B}.alist .ar.wait .dot{background:#8E8E96}.alist .ar.wait .as{color:#A1A1A8}
+.snzrow{display:flex;gap:6px;width:100%}.snzrow .gbtn{flex:1;min-width:0;padding-left:6px;padding-right:6px;white-space:nowrap}
 .alist .ar .snz{flex:none;display:flex;align-items:center;gap:6px;font-size:13px;color:#E5B5B2}
 .label{font-size:13px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:#A1A1A8}
 .energy{display:flex;gap:20px;align-items:center}
@@ -279,14 +282,14 @@ class HomeHubCard extends HTMLElement {
   // Alerts: config.alerts = [{ entity, name, text, attribute, state, below, above, unavailable }].
   // An alert is active while its entity matches; it drops off the list by itself when it stops matching.
   _alerts() {
-    const out = [];
+    const out = [], quiet = [];
     (this.config.alerts || []).forEach((a) => {
       if (!a || !a.entity) return;
       const s = this._st(a.entity);
       if (!s) return;
       // Silenced while its 'snooze' input_datetime is still in the future.
       const z = a.snooze ? this._st(a.snooze) : null;
-      if (z && z.attributes.timestamp * 1000 > Date.now()) return;
+      const until = z && z.attributes.timestamp * 1000 > Date.now() ? z.attributes.timestamp * 1000 : 0;
       const down = s.state === 'unavailable';
       const raw = a.attribute ? s.attributes[a.attribute] : s.state;
       let on = false, val = raw;
@@ -302,8 +305,9 @@ class HomeHubCard extends HTMLElement {
         const want = (Array.isArray(a.state) ? a.state : [a.state]).map(String);
         on = want.includes(String(raw));
       } else if (!a.unavailable) on = String(raw) === 'on';
-      if (on) out.push({ name: a.name || s.attributes.friendly_name || a.entity, text: a.text || (down ? 'Offline' : cap(String(val).replace(/_/g, ' '))), snooze: a.snooze });
+      if (on) (until ? quiet : out).push({ name: a.name || s.attributes.friendly_name || a.entity, text: a.text || (down ? 'Offline' : cap(String(val).replace(/_/g, ' '))), snooze: a.snooze, until });
     });
+    this._quiet = quiet;
     return out;
   }
   _alertSheet(list) {
@@ -334,6 +338,7 @@ class HomeHubCard extends HTMLElement {
       const b = t.by ? this._st(t.by) : null;
       const who = b && !['', 'unknown', 'unavailable'].includes(b.state) ? b.state : '';
       const last = [t.time ? this._taskWhen(t.time) : '', who].filter(Boolean).join(' · ');
+      if (done && t.group) { this._group(t.group).push({ name: t.name || s.attributes.friendly_name || t.done, text: 'Done' + (last ? ' · ' + last : ''), done: true }); return ''; }
       const armed = this._taskArm === i;
       const st = done ? 'Done' + (last ? ' · ' + this._esc(last) : '') : 'Not done yet' + (last ? `<div class="st" style="font-size:13px">Last ${this._esc(last)}</div>` : '');
       const btn = done ? '' : `<button class="gbtn ${armed ? 'arm' : ''}" data-act="task" data-i="${i}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(t.name)}">${armed ? 'Tap to confirm' : this._esc(t.button || 'Done')}</button>`;
@@ -341,8 +346,10 @@ class HomeHubCard extends HTMLElement {
         <div><div class="nm">${this._esc(t.name || s.attributes.friendly_name || t.done)}</div><div class="st" style="color:${done ? '#34C759' : '#FFB340'}">${st}</div></div></div>`;
     }).join('');
   }
-  // To-do tiles: config.todo_tasks = { entity, prefix, button }. One tile for each open item on the list
-  // (only those starting with 'prefix', if set). Two taps tick the item off.
+  // To-do tiles: config.todo_tasks = { entity, prefix, button, group, exclude, snooze_prefix, snooze_button }.
+  // One tile for each open item that is due (or has no due date), starting with 'prefix' if set and not starting
+  // with any of 'exclude'. Two taps tick it off. Items starting with 'snooze_prefix' can be silenced, which moves
+  // their due date. With 'group', finished, later and silenced items are listed behind a tile of that name.
   _todoSubscribe() {
     const id = this.config.todo_tasks && this.config.todo_tasks.entity;
     if (!id || this._unsubTodo || !this.isConnected || !this._st(id)) return;
@@ -350,15 +357,69 @@ class HomeHubCard extends HTMLElement {
       { type: 'todo/item/subscribe', entity_id: id });
     this._unsubTodo.catch(() => {});
   }
+  _day(offset) {
+    const d = new Date(); d.setDate(d.getDate() + (offset || 0));
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  _dayText(v) {
+    const d = new Date(String(v).length === 10 ? v + 'T12:00' : v);
+    return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+  _group(name) { return this._groups[name] || (this._groups[name] = []); }
   _todoTasks() {
     const cf = this.config.todo_tasks; if (!cf) return '';
-    const prefix = cf.prefix || '';
-    return (this._todoItems || []).filter((it) => it.status === 'needs_action' && String(it.summary).startsWith(prefix)).map((it) => {
-      const m = String(it.summary).match(/^(.*?)\s*\(([^()]*)\)$/);
+    const prefix = cf.prefix || '', today = this._day(0);
+    const days = this.config.snooze_days || [2, 3];
+    const done = [];
+    const tiles = (this._todoItems || []).map((it) => {
+      const sum = String(it.summary);
+      if (!sum.startsWith(prefix) || (cf.exclude || []).some((x) => sum.startsWith(x))) return '';
+      const m = sum.match(/^(.*?)\s*\(([^()]*)\)$/);
+      const name = m ? m[1] : sum;
+      const snoozable = !!cf.snooze_prefix && sum.startsWith(cf.snooze_prefix);
+      const word = (snoozable && cf.snooze_button) || cf.button || 'Done';
+      const due = it.due ? String(it.due).slice(0, 10) : '';
+      if (it.status === 'completed') {
+        if (cf.group) done.push({ at: it.completed || '', row: { name: sum, text: word + (it.completed ? ' · ' + this._dayText(it.completed) : '') + (due > today ? ' · next ' + this._dayText(due) : ''), done: true } });
+        return '';
+      }
+      if (due > today) {
+        if (cf.group) this._group(cf.group).push({ name: sum, text: (snoozable ? 'Silenced until ' : 'Due ') + this._dayText(due), uid: snoozable ? it.uid : null });
+        return '';
+      }
       const armed = this._taskArm === it.uid;
-      return `<div class="tile on-task"><div class="tophead"><span class="ic" style="color:#FFB340">${ICON.todo}</span><button class="gbtn ${armed ? 'arm' : ''}" data-act="todotask" data-v="${this._esc(it.uid)}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(it.summary)}">${armed ? 'Tap to confirm' : this._esc(cf.button || 'Done')}</button></div>
-        <div><div class="nm">${this._esc(m ? m[1] : it.summary)}</div><div class="st" style="color:#FFB340">${this._esc(m ? m[2] : 'To do')}</div></div></div>`;
+      const snz = !snoozable ? '' : this._snzOpen === it.uid
+        ? `<div class="snzrow">${days.map((d) => `<button class="gbtn" data-act="snoozetodo" data-e="${this._esc(it.uid)}" data-v="${+d}" aria-label="Silence ${this._esc(name)} for ${+d} days">${+d} days</button>`).join('')}</div>`
+        : `<div class="snzrow"><button class="gbtn" data-act="snoozeopen" data-v="${this._esc(it.uid)}" aria-label="Silence ${this._esc(name)}">Silence</button></div>`;
+      return `<div class="tile on-task"><div class="tophead"><span class="ic" style="color:#FFB340">${ICON.todo}</span><button class="gbtn ${armed ? 'arm' : ''}" data-act="todotask" data-v="${this._esc(it.uid)}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(sum)}">${armed ? 'Tap to confirm' : this._esc(word)}</button></div>
+        <div><div class="nm">${this._esc(name)}</div><div class="st" style="color:#FFB340">${this._esc(m ? m[2] : 'To do')}</div></div>${snz}</div>`;
     }).join('');
+    if (cf.group) done.sort((a, b) => b.at.localeCompare(a.at)).forEach((d) => this._group(cf.group).push(d.row));
+    return tiles;
+  }
+  // Every tile in the Tasks row: what still needs doing, then one tile per group holding the rest.
+  _taskRow() {
+    this._groups = {};
+    let html = this._tasks() + this._todoTasks();
+    const home = (this.config.todo_tasks && this.config.todo_tasks.group) || null;
+    if (home) (this._quiet || []).forEach((a) => this._group(home).unshift({ name: a.name, text: 'Silenced until ' + this._dayText(new Date(a.until).toISOString()), e: a.snooze }));
+    Object.keys(this._groups).forEach((g) => {
+      const l = this._groups[g], off = l.filter((r) => !r.done).length, fin = l.length - off;
+      const sub = [fin ? fin + ' done' : '', off ? off + ' waiting' : ''].filter(Boolean).join(' · ');
+      html += `<button class="tile" data-act="groupsheet" data-v="${this._esc(g)}" aria-label="${this._esc(g)}: ${sub}, show details"><span class="ic" style="color:#34C759">${ICON.check}</span><div><div class="nm">${this._esc(g)}</div><div class="st">${sub} ›</div></div></button>`;
+    });
+    return html;
+  }
+  _groupSheet(g) {
+    const list = this._groups[g] || [];
+    const rows = list.map((r) => {
+      const back = r.uid ? `<button class="gbtn" data-act="unsnoozetodo" data-v="${this._esc(r.uid)}">Show again</button>`
+        : r.e ? `<button class="gbtn" data-act="snooze" data-e="${this._esc(r.e)}" data-v="0">Show again</button>` : '';
+      return `<div class="ar ${r.done ? 'ok' : 'wait'}"><span class="dot"></span><div class="tx"><div class="an">${this._esc(r.name)}</div><div class="as">${this._esc(r.text)}</div></div>${back}</div>`;
+    }).join('');
+    return `<div class="scrim" data-act="closesheet"><div class="sheet" role="dialog" aria-label="${this._esc(g)}" data-stop="1">
+      <div class="sh"><div class="tt">${this._esc(g)}</div><button class="x" data-act="closesheet" aria-label="Close">${ICON.close}</button></div>
+      <div class="alist">${rows}</div></div></div>`;
   }
   _call(d, s, data) { return this._hass.callService(d, s, data || {}); }
   // The Balboa ESPHome bridge holds ONE pending command and range / heat-mode are toggles,
@@ -647,10 +708,11 @@ class HomeHubCard extends HTMLElement {
     const prompt = this._prompt && og && ogs === 'closed';
     let sheet = '';
     this._todoSubscribe();
-    const tasks = this._tasks() + this._todoTasks();
     const alerts = this._alerts();
+    const tasks = this._taskRow();
     if (this._sheet === 'A' && !alerts.length) this._sheet = null;
     if (this._sheet === 'A') sheet = this._alertSheet(alerts);
+    else if (typeof this._sheet === 'string' && this._sheet.startsWith('G:')) sheet = this._groupSheet(this._sheet.slice(2));
     else if (this._sheet === 'scene') sheet = this._sceneSheet();
     else if (typeof this._sheet === 'string' && this._sheet.charAt(0) === 'L') sheet = this._lightSheet(+this._sheet.slice(1));
     else if (typeof this._sheet === 'string' && this._sheet.charAt(0) === 'M') sheet = this._mediaSheet(+this._sheet.slice(1));
@@ -1200,6 +1262,13 @@ class HomeHubCard extends HTMLElement {
       }
       case 'outdoor': this._call('cover', 'open_cover', { entity_id: c.outdoor_garage }); this._prompt = false; break;
       case 'nope': this._prompt = false; break;
+      case 'groupsheet': this._sheet = 'G:' + el.dataset.v; break;
+      case 'snoozeopen': this._snzOpen = el.dataset.v; break;
+      case 'snoozetodo':
+        this._snzOpen = null;
+        this._call('todo', 'update_item', { entity_id: c.todo_tasks.entity, item: el.dataset.e, due_date: this._day(+el.dataset.v) });
+        break;
+      case 'unsnoozetodo': this._call('todo', 'update_item', { entity_id: c.todo_tasks.entity, item: el.dataset.v, due_date: this._day(0) }); break;
       case 'snooze':
         this._call('input_datetime', 'set_datetime', { entity_id: el.dataset.e, timestamp: Math.round(Date.now() / 1000) + +el.dataset.v * 86400 });
         break;
