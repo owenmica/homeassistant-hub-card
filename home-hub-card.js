@@ -1,6 +1,6 @@
 /* Home Hub card — sleep screen with live scenes + main dashboard */
 (() => {
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const DEFAULTS = {
   scene_select: 'input_select.hub_scene',
   halloween_style: 'input_select.hub_halloween_style',
@@ -108,6 +108,8 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
 .alist .ar{display:flex;align-items:center;gap:12px;background:#3A1416;border-radius:18px;padding:14px 16px}
 .alist .ar .dot{flex:none;width:10px;height:10px;border-radius:50%;background:#FF453A}
 .alist .ar .an{font-size:17px;font-weight:600}.alist .ar .as{font-size:14px;color:#E5B5B2}
+.alist .ar .tx{flex:1;min-width:0}
+.alist .ar .snz{flex:none;display:flex;align-items:center;gap:6px;font-size:13px;color:#E5B5B2}
 .label{font-size:13px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:#A1A1A8}
 .energy{display:flex;gap:20px;align-items:center}
 .rows{display:flex;flex-direction:column;gap:10px;flex:1}
@@ -249,6 +251,7 @@ class HomeHubCard extends HTMLElement {
     clearInterval(this._tick); this._tick = null;
     window.removeEventListener('resize', this._fitBound);
     if (this._unsubFc) { this._unsubFc.then((u) => u && u()).catch(() => {}); this._unsubFc = null; }
+    if (this._unsubTodo) { this._unsubTodo.then((u) => u && u()).catch(() => {}); this._unsubTodo = null; }
   }
   set hass(h) {
     const first = !this._hass;
@@ -281,6 +284,9 @@ class HomeHubCard extends HTMLElement {
       if (!a || !a.entity) return;
       const s = this._st(a.entity);
       if (!s) return;
+      // Silenced while its 'snooze' input_datetime is still in the future.
+      const z = a.snooze ? this._st(a.snooze) : null;
+      if (z && z.attributes.timestamp * 1000 > Date.now()) return;
       const down = s.state === 'unavailable';
       const raw = a.attribute ? s.attributes[a.attribute] : s.state;
       let on = false, val = raw;
@@ -296,12 +302,14 @@ class HomeHubCard extends HTMLElement {
         const want = (Array.isArray(a.state) ? a.state : [a.state]).map(String);
         on = want.includes(String(raw));
       } else if (!a.unavailable) on = String(raw) === 'on';
-      if (on) out.push({ name: a.name || s.attributes.friendly_name || a.entity, text: a.text || (down ? 'Offline' : cap(String(val).replace(/_/g, ' '))) });
+      if (on) out.push({ name: a.name || s.attributes.friendly_name || a.entity, text: a.text || (down ? 'Offline' : cap(String(val).replace(/_/g, ' '))), snooze: a.snooze });
     });
     return out;
   }
   _alertSheet(list) {
-    const rows = list.map((a) => `<div class="ar"><span class="dot"></span><div><div class="an">${this._esc(a.name)}</div><div class="as">${this._esc(a.text)}</div></div></div>`).join('');
+    const days = this.config.snooze_days || [2, 3];
+    const snz = (a) => a.snooze && this._st(a.snooze) ? `<div class="snz"><span>Silence</span>${days.map((d) => `<button class="gbtn" data-act="snooze" data-e="${this._esc(a.snooze)}" data-v="${+d}" aria-label="Silence ${this._esc(a.name)} for ${+d} days">${+d} days</button>`).join('')}</div>` : '';
+    const rows = list.map((a) => `<div class="ar"><span class="dot"></span><div class="tx"><div class="an">${this._esc(a.name)}</div><div class="as">${this._esc(a.text)}</div></div>${snz(a)}</div>`).join('');
     return `<div class="scrim" data-act="closesheet"><div class="sheet" role="dialog" aria-label="Alerts" data-stop="1">
       <div class="sh"><div class="tt">${list.length} alert${list.length === 1 ? '' : 's'}</div><button class="x" data-act="closesheet" aria-label="Close">${ICON.close}</button></div>
       <div class="alist">${rows}</div></div></div>`;
@@ -331,6 +339,25 @@ class HomeHubCard extends HTMLElement {
       const btn = done ? '' : `<button class="gbtn ${armed ? 'arm' : ''}" data-act="task" data-i="${i}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(t.name)}">${armed ? 'Tap to confirm' : this._esc(t.button || 'Done')}</button>`;
       return `<div class="tile ${done ? '' : 'on-task'}"><div class="tophead"><span class="ic" style="color:${done ? '#34C759' : '#FFB340'}">${done ? ICON.check : ICON.todo}</span>${btn}</div>
         <div><div class="nm">${this._esc(t.name || s.attributes.friendly_name || t.done)}</div><div class="st" style="color:${done ? '#34C759' : '#FFB340'}">${st}</div></div></div>`;
+    }).join('');
+  }
+  // To-do tiles: config.todo_tasks = { entity, prefix, button }. One tile for each open item on the list
+  // (only those starting with 'prefix', if set). Two taps tick the item off.
+  _todoSubscribe() {
+    const id = this.config.todo_tasks && this.config.todo_tasks.entity;
+    if (!id || this._unsubTodo || !this.isConnected || !this._st(id)) return;
+    this._unsubTodo = this._hass.connection.subscribeMessage((m) => { this._todoItems = (m && m.items) || []; this._render(); },
+      { type: 'todo/item/subscribe', entity_id: id });
+    this._unsubTodo.catch(() => {});
+  }
+  _todoTasks() {
+    const cf = this.config.todo_tasks; if (!cf) return '';
+    const prefix = cf.prefix || '';
+    return (this._todoItems || []).filter((it) => it.status === 'needs_action' && String(it.summary).startsWith(prefix)).map((it) => {
+      const m = String(it.summary).match(/^(.*?)\s*\(([^()]*)\)$/);
+      const armed = this._taskArm === it.uid;
+      return `<div class="tile on-task"><div class="tophead"><span class="ic" style="color:#FFB340">${ICON.todo}</span><button class="gbtn ${armed ? 'arm' : ''}" data-act="todotask" data-v="${this._esc(it.uid)}" aria-label="${armed ? 'Confirm' : 'Mark done'}: ${this._esc(it.summary)}">${armed ? 'Tap to confirm' : this._esc(cf.button || 'Done')}</button></div>
+        <div><div class="nm">${this._esc(m ? m[1] : it.summary)}</div><div class="st" style="color:#FFB340">${this._esc(m ? m[2] : 'To do')}</div></div></div>`;
     }).join('');
   }
   _call(d, s, data) { return this._hass.callService(d, s, data || {}); }
@@ -619,7 +646,8 @@ class HomeHubCard extends HTMLElement {
     const ogs = og ? og.state : 'unknown';
     const prompt = this._prompt && og && ogs === 'closed';
     let sheet = '';
-    const tasks = this._tasks();
+    this._todoSubscribe();
+    const tasks = this._tasks() + this._todoTasks();
     const alerts = this._alerts();
     if (this._sheet === 'A' && !alerts.length) this._sheet = null;
     if (this._sheet === 'A') sheet = this._alertSheet(alerts);
@@ -1172,6 +1200,17 @@ class HomeHubCard extends HTMLElement {
       }
       case 'outdoor': this._call('cover', 'open_cover', { entity_id: c.outdoor_garage }); this._prompt = false; break;
       case 'nope': this._prompt = false; break;
+      case 'snooze':
+        this._call('input_datetime', 'set_datetime', { entity_id: el.dataset.e, timestamp: Math.round(Date.now() / 1000) + +el.dataset.v * 86400 });
+        break;
+      case 'todotask': {
+        const uid = el.dataset.v;
+        clearTimeout(this._taskT);
+        if (this._taskArm !== uid) { this._taskArm = uid; this._taskT = setTimeout(() => { this._taskArm = null; this._render(); }, 4000); break; }
+        this._taskArm = null;
+        this._call('todo', 'update_item', { entity_id: c.todo_tasks.entity, item: uid, status: 'completed' });
+        break;
+      }
       case 'task': {
         const t = (c.tasks || [])[i]; if (!t) break;
         clearTimeout(this._taskT);

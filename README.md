@@ -37,9 +37,24 @@ tasks:
     time: input_datetime.plants_watered    # date-only helpers show the day
 ```
 
+### To-do tiles
+
+Show a tile for each open item on a to-do list, next to the other tasks. Its button ticks the item off (two taps).
+
+```yaml
+todo_tasks:
+  entity: todo.shopping
+  prefix: "Buy "          # optional: only items starting with this
+  button: Bought          # optional button text (default "Done")
+```
+
+An item ending in brackets, such as `Buy 2 x AAA (Hallway sensor)`, shows the bracketed part on a second line.
+
 ## Alerts
 
 One red tile appears at the top of the dashboard while any alert is active and disappears when all are resolved. Tap it to see the list.
+
+Give an alert a `snooze: input_datetime.…` helper (date and time) to get "Silence 2 days / 3 days" buttons in that list. The alert stays hidden until that time. Change the choices with `snooze_days: [1, 7]`.
 
 ```yaml
 alerts:
